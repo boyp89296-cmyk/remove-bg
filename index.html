@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Google AI BG Remover (Offline)</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/selfie_segmentation.js" crossorigin="anonymous"></script>
+    
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        neon: '#00f3ff',
+                        darker: '#0a0a0c',
+                    },
+                    fontFamily: {
+                        mono: ['Courier New', 'monospace'],
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body {
+            background-color: #050505;
+            background-image: radial-gradient(circle at 50% 0%, #1a1a24 0%, #050505 70%);
+        }
+        
+        .cyber-border {
+            position: relative;
+            border: 1px solid rgba(0, 243, 255, 0.3);
+            box-shadow: 0 0 10px rgba(0, 243, 255, 0.1), inset 0 0 10px rgba(0, 243, 255, 0.05);
+        }
+
+        .neon-glow {
+            text-shadow: 0 0 5px #00f3ff, 0 0 15px #00f3ff;
+        }
+
+        .btn-cyber {
+            background: rgba(0, 243, 255, 0.05);
+            border: 1px solid #00f3ff;
+            box-shadow: 0 0 10px rgba(0, 243, 255, 0.2), inset 0 0 5px rgba(0, 243, 255, 0.2);
+            transition: all 0.3s ease;
+        }
+
+        .btn-cyber:hover:not(:disabled) {
+            background: #00f3ff;
+            color: #000;
+            box-shadow: 0 0 20px #00f3ff, inset 0 0 10px #00f3ff;
+        }
+
+        .btn-cyber:disabled {
+            border-color: #333;
+            color: #666;
+            box-shadow: none;
+            background: transparent;
+            cursor: not-allowed;
+        }
+
+        /* Transparent checkerboard pattern for canvas */
+        .transparent-bg {
+            background-image: 
+                linear-gradient(45deg, #111 25%, transparent 25%), 
+                linear-gradient(-45deg, #111 25%, transparent 25%), 
+                linear-gradient(45deg, transparent 75%, #111 75%), 
+                linear-gradient(-45deg, transparent 75%, #111 75%);
+            background-size: 20px 20px;
+            background-position: 0 0, 0 10px, 10px -10px, -10px 0px;
+        }
+    </style>
+</head>
+<body class="font-mono text-neon min-h-screen flex flex-col items-center justify-center p-4">
+
+    <main class="w-full max-w-lg flex flex-col gap-6">
+        
+        <header class="text-center">
+            <h1 class="text-2xl md:text-3xl font-bold tracking-widest uppercase neon-glow mb-2">Google AI BG Remover</h1>
+            <p class="text-xs text-neon/60 tracking-[0.2em]">[ 100% Offline / Browser-Based ]</p>
+        </header>
+
+        <div class="cyber-border rounded-xl p-6 flex flex-col gap-5 bg-black/60 backdrop-blur-sm">
+            
+            <label class="w-full flex flex-col items-center justify-center py-8 border-2 border-dashed border-neon/50 rounded-lg cursor-pointer hover:bg-neon/10 transition-colors group">
+                <svg class="w-10 h-10 mb-3 text-neon group-hover:animate-pulse" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path>
+                </svg>
+                <span id="file-label" class="text-sm font-semibold tracking-wide">INITIALIZE_UPLOAD</span>
+                <input type="file" id="image-upload" class="hidden" accept="image/*" />
+            </label>
+
+            <img id="hidden-image" class="hidden" alt="Source Image" crossorigin="anonymous">
+            
+            <div id="preview-container" class="hidden w-full flex justify-center border border-neon/30 p-2 rounded">
+                <img id="preview-image" class="max-h-64 object-contain rounded" alt="Preview">
+            </div>
+
+            <button id="remove-btn" class="btn-cyber w-full py-4 rounded font-bold tracking-[0.1em] uppercase" disabled>
+                Remove Background 🪄
+            </button>
+
+            <div id="status-text" class="text-center text-xs text-neon animate-pulse hidden tracking-[0.15em]">
+                [ SYSTEM_PROCESSING... ]
+            </div>
+        </div>
+
+        <div id="result-area" class="cyber-border rounded-xl p-6 flex flex-col gap-5 bg-black/60 backdrop-blur-sm hidden">
+            <h2 class="text-lg font-bold tracking-widest uppercase neon-glow text-center">Output_Generated</h2>
+            
+            <div class="w-full flex justify-center border border-neon/50 p-2 rounded transparent-bg">
+                <canvas id="output-canvas" class="max-w-full h-auto object-contain"></canvas>
+            </div>
+            
+            <button id="download-btn" class="btn-cyber w-full py-4 rounded font-bold tracking-[0.1em] uppercase">
+                Download HD [PNG]
+            </button>
+        </div>
+    </main>
+
+    <script>
+        // DOM Elements
+        const fileInput = document.getElementById('image-upload');
+        const fileLabel = document.getElementById('file-label');
+        const hiddenImage = document.getElementById('hidden-image');
+        const previewContainer = document.getElementById('preview-container');
+        const previewImage = document.getElementById('preview-image');
+        const removeBtn = document.getElementById('remove-btn');
+        const statusText = document.getElementById('status-text');
+        const resultArea = document.getElementById('result-area');
+        const canvas = document.getElementById('output-canvas');
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        const downloadBtn = document.getElementById('download-btn');
+
+        // 1. Initialize SelfieSegmentation
+        const selfieSegmentation = new SelfieSegmentation({
+            locateFile: (file) => {
+                return `https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/${file}`;
+            }
+        });
+
+        selfieSegmentation.setOptions({
+            modelSelection: 1, // 1 for general/landscape mode
+        });
+
+        // 2. Setup the onResults callback (The Magic)
+        selfieSegmentation.onResults((results) => {
+            // Set canvas to match original high-res image dimensions
+            canvas.width = results.image.width;
+            canvas.height = results.image.height;
+
+            ctx.save();
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Draw original image first
+            ctx.drawImage(results.image, 0, 0, canvas.width, canvas.height);
+
+            // Apply the mask: only keep the pixels where the mask is drawn
+            ctx.globalCompositeOperation = 'destination-in';
+            
+            // Draw the segmentation mask
+            ctx.drawImage(results.segmentationMask, 0, 0, canvas.width, canvas.height);
+            
+            ctx.restore();
+
+            // Update UI
+            statusText.classList.add('hidden');
+            resultArea.classList.remove('hidden');
+            removeBtn.disabled = false;
+            removeBtn.textContent = 'RE-PROCESS';
+        });
+
+        // File Upload Handler
+        fileInput.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            fileLabel.textContent = file.name;
+            const reader = new FileReader();
+
+            reader.onload = (event) => {
+                const imgData = event.target.result;
+                
+                hiddenImage.src = imgData;
+                previewImage.src = imgData;
+                
+                hiddenImage.onload = () => {
+                    previewContainer.classList.remove('hidden');
+                    removeBtn.disabled = false;
+                    resultArea.classList.add('hidden'); // Hide old result if new image uploaded
+                };
+            };
+
+            reader.readAsDataURL(file);
+        });
+
+        // Remove Background Action
+        removeBtn.addEventListener('click', async () => {
+            if (!hiddenImage.src) return;
+
+            removeBtn.disabled = true;
+            statusText.classList.remove('hidden');
+            statusText.textContent = "[ LOADING_NEURAL_NETWORK... ]";
+            resultArea.classList.add('hidden');
+
+            try {
+                // Pass the hidden high-res image element to MediaPipe
+                await selfieSegmentation.send({ image: hiddenImage });
+            } catch (error) {
+                console.error("MediaPipe Error:", error);
+                statusText.textContent = "[ ERROR: MODEL_FAILED ]";
+                removeBtn.disabled = false;
+            }
+        });
+
+        // Download Action
+        downloadBtn.addEventListener('click', () => {
+            const link = document.createElement('a');
+            link.download = `bg-removed-${Date.now()}.png`;
+            link.href = canvas.toDataURL('image/png');
+            link.click();
+        });
+    </script>
+</body>
+</html>
